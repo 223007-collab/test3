@@ -1,0 +1,936 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>のんびりスローライフ</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@700&display=swap');
+
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #A8E6CF; /* パステル調の明るい緑 */
+            font-family: 'M PLUS Rounded 1c', sans-serif;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        canvas { display: block; }
+
+        /* UI Styles */
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none;
+        }
+        .panel {
+            background: rgba(255, 255, 240, 0.95);
+            border: 4px solid #F4A261;
+            border-radius: 16px;
+            box-shadow: 0 6px 10px rgba(0,0,0,0.15);
+            pointer-events: auto;
+        }
+        #wallet {
+            position: absolute; top: 20px; right: 20px; padding: 10px 20px; font-size: 24px; color: #E76F51; font-weight: bold;
+        }
+        #inventory-container {
+            position: absolute; bottom: 20px; left: 20px; padding: 15px; min-width: 180px;
+        }
+        #inventory-title {
+            font-size: 15px; color: #E76F51; text-align: center; margin: 0 0 10px 0; font-weight: bold;
+        }
+        #inventory-slots {
+            display: flex; gap: 12px; flex-wrap: wrap; max-width: 320px;
+        }
+        .slot {
+            width: 56px; height: 56px; background: #FFF; border: 3px solid #F4A261; border-radius: 14px;
+            display: flex; justify-content: center; align-items: center; position: relative; cursor: pointer; transition: transform 0.1s;
+        }
+        .slot:active { transform: scale(0.9); }
+        .slot-img { width: 36px; height: 36px; }
+        .slot .count {
+            position: absolute; bottom: -8px; right: -8px; background: #E63946; color: white; font-size: 14px;
+            font-weight: bold; width: 26px; height: 26px; border-radius: 50%; display: flex; justify-content: center; align-items: center; border: 2px solid #FFF;
+        }
+        .empty-text { color: #D4A373; font-size: 15px; text-align: center; width: 100%; padding: 10px 0; }
+
+        #message-box {
+            position: absolute; bottom: 120px; left: 50%; transform: translateX(-50%); padding: 15px 35px;
+            font-size: 20px; color: #2C3E50; text-align: center; opacity: 0; transition: opacity 0.3s; z-index: 10; font-weight: bold;
+        }
+
+        #mobile-controls {
+            position: absolute; bottom: 20px; right: 20px; display: flex; gap: 40px; align-items: center; pointer-events: auto;
+        }
+        #dpad { position: relative; width: 140px; height: 140px; background: rgba(255, 255, 255, 0.5); border-radius: 50%; }
+        .dpad-btn {
+            position: absolute; width: 48px; height: 48px; background: rgba(255, 255, 255, 0.9); border-radius: 50%;
+            display: flex; justify-content: center; align-items: center; font-size: 22px; color: #2C3E50; box-shadow: 0 4px 6px rgba(0,0,0,0.2);
+        }
+        .dpad-btn:active { background: rgba(220, 220, 220, 0.9); }
+        #dpad-up { top: 5px; left: 46px; } #dpad-down { bottom: 5px; left: 46px; }
+        #dpad-left { top: 46px; left: 5px; } #dpad-right { top: 46px; right: 5px; }
+        
+        #btn-action {
+            width: 80px; height: 80px; background: #FF5A5F; border: 4px solid #C81D25; border-radius: 50%; color: white;
+            font-size: 32px; font-weight: bold; display: flex; justify-content: center; align-items: center;
+            box-shadow: 0 6px 0 #9E0000, 0 10px 15px rgba(0,0,0,0.3); cursor: pointer;
+        }
+        #btn-action:active { transform: translateY(6px); box-shadow: 0 0 0 #9E0000, 0 4px 5px rgba(0,0,0,0.3); }
+        
+        @media (min-width: 768px) { #mobile-controls { display: none; } }
+        @media (max-width: 767px) {
+            #inventory-container { bottom: 180px; left: 10px; padding: 10px;}
+            .slot { width: 48px; height: 48px; }
+            #wallet { top: 10px; right: 10px; padding: 8px 15px; font-size: 20px;}
+            #message-box { bottom: auto; top: 80px; width: 85%; padding: 12px;}
+        }
+    </style>
+</head>
+<body>
+
+<canvas id="gameCanvas"></canvas>
+
+<div id="ui-layer">
+    <div id="wallet" class="panel"><canvas id="icon-bell" width="28" height="28"></canvas> <span id="wallet-text">0</span> ベル</div>
+    <div id="inventory-container" class="panel">
+        <p id="inventory-title">もちもの</p>
+        <div id="inventory-slots"></div>
+    </div>
+    <div id="message-box" class="panel">メッセージ</div>
+    <div id="mobile-controls">
+        <div id="dpad">
+            <div class="dpad-btn" id="dpad-up">▲</div>
+            <div class="dpad-btn" id="dpad-down">▼</div>
+            <div class="dpad-btn" id="dpad-left">◀</div>
+            <div class="dpad-btn" id="dpad-right">▶</div>
+        </div>
+        <div id="btn-action">A</div>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    // --- ワールドとシステム設定 ---
+    const WORLD_WIDTH = 3000;
+    const WORLD_HEIGHT = 2000;
+    let width, height;
+    const camera = { x: 0, y: 0 };
+    let frameCount = 0;
+
+    const OUTLINE_COLOR = '#2C3E50';
+
+    let currentScene = 'outside'; 
+    let returnPos = { x: 0, y: 0, dir: 'down' };
+
+    const river = { x: 1300, width: 300, bridges: [{ y: 600, height: 160 }, { y: 1400, height: 160 }] };
+
+    function resize() {
+        width = window.innerWidth; height = window.innerHeight;
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = width * dpr; canvas.height = height * dpr;
+        ctx.scale(dpr, dpr);
+        canvas.style.width = width + 'px'; canvas.style.height = height + 'px';
+        drawUIcons();
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // --- 入力管理 ---
+    const keys = { w: false, a: false, s: false, d: false, space: false };
+    window.addEventListener('keydown', e => {
+        if(e.key === 'w' || e.key === 'ArrowUp') keys.w = true;
+        if(e.key === 'a' || e.key === 'ArrowLeft') keys.a = true;
+        if(e.key === 's' || e.key === 'ArrowDown') keys.s = true;
+        if(e.key === 'd' || e.key === 'ArrowRight') keys.d = true;
+        if(e.key === ' ' || e.key === 'Enter') { if(!keys.space) handleAction(); keys.space = true; }
+    });
+    window.addEventListener('keyup', e => {
+        if(e.key === 'w' || e.key === 'ArrowUp') keys.w = false;
+        if(e.key === 'a' || e.key === 'ArrowLeft') keys.a = false;
+        if(e.key === 's' || e.key === 'ArrowDown') keys.s = false;
+        if(e.key === 'd' || e.key === 'ArrowRight') keys.d = false;
+        if(e.key === ' ' || e.key === 'Enter') keys.space = false;
+    });
+
+    const setupTouch = (id, key) => {
+        const el = document.getElementById(id);
+        if(!el) return;
+        el.addEventListener('touchstart', (e) => { e.preventDefault(); keys[key] = true; });
+        el.addEventListener('touchend', (e) => { e.preventDefault(); keys[key] = false; });
+    };
+    setupTouch('dpad-up', 'w'); setupTouch('dpad-down', 's'); setupTouch('dpad-left', 'a'); setupTouch('dpad-right', 'd');
+    const actionBtn = document.getElementById('btn-action');
+    actionBtn.addEventListener('touchstart', (e) => { e.preventDefault(); handleAction(); keys.space = true; });
+    actionBtn.addEventListener('touchend', (e) => { e.preventDefault(); keys.space = false; });
+
+    // --- ゲームデータ ---
+    let inventory = {}; 
+    let bells = 0;
+
+    const houseThemes = [
+        { roof: '#E63946', wall: '#F1FAEE', door: '#1D3557' },
+        { roof: '#1D3557', wall: '#A8DADC', door: '#E63946' },
+        { roof: '#2A9D8F', wall: '#E9C46A', door: '#F4A261' },
+        { roof: '#9B5DE5', wall: '#FEE440', door: '#00BBF9' }
+    ];
+
+    const player = {
+        type: 'player', isPlayer: true,
+        x: 1000, y: 1000, speed: 4.5, dir: 'down', walkTimer: 0,
+        species: 'human', skin: '#FFE4B5',
+        clothes: { top: '#457B9D', pattern: 'check' }, eye: 'anime', mouth: 'smile'
+    };
+
+    const objects = []; const groundItems = []; const particles = []; const grassSpots = []; 
+    const npcs = []; const chatBubbles = [];
+
+    const itemTypes = {
+        apple: { name: 'リンゴ', price: 100 },
+        wood: { name: 'もくざい', price: 50 },
+        stone: { name: 'いし', price: 30 },
+        bell: { name: 'ベル袋', price: 100 }
+    };
+
+    const residentData = [
+        { id: 'npc1', species: 'rabbit', name: 'ミミィ', skin: '#FFF', clothes: { top: '#FFB5A7', pattern: 'border' }, eye: 'anime', mouth: 'smile' },
+        { id: 'npc2', species: 'bear', name: 'ボブ', skin: '#9C6644', clothes: { top: '#2A9D8F', pattern: 'solid' }, eye: 'sleepy', mouth: 'line' },
+        { id: 'npc3', species: 'cat', name: 'タマ', skin: '#F4A261', clothes: { top: '#E76F51', pattern: 'stripe' }, eye: 'tsuri', mouth: 'cat' },
+        { id: 'npc4', species: 'dog', name: 'ポチ', skin: '#E9C46A', clothes: { top: '#4EA8DE', pattern: 'check' }, eye: 'tare', mouth: 'open' }
+    ];
+
+    function init() {
+        for(let i=0; i<600; i++) {
+            grassSpots.push({ x: Math.random() * WORLD_WIDTH, y: Math.random() * WORLD_HEIGHT, size: 3 + Math.random() * 5, color: Math.random() < 0.5 ? '#B2F2BB' : '#8CE99A' });
+        }
+
+        const spawnObject = (type, count) => {
+            for(let i=0; i<count; i++) {
+                let ox, oy, valid = false;
+                while(!valid) {
+                    ox = 100 + Math.random() * (WORLD_WIDTH - 200);
+                    oy = 100 + Math.random() * (WORLD_HEIGHT - 200);
+                    if(!(ox > river.x - 60 && ox < river.x + river.width + 60)) valid = true;
+                }
+                objects.push({
+                    type: type, x: ox, y: oy,
+                    theme: type === 'house' ? houseThemes[i % houseThemes.length] : null,
+                    resources: (type === 'house' || type === 'shop') ? 0 : (3 + Math.floor(Math.random() * 3)),
+                    shakeTimer: 0, hasFruit: type === 'tree' ? (Math.random() < 0.4) : false
+                });
+            }
+        };
+
+        spawnObject('shop', 2); spawnObject('house', 4);
+        spawnObject('tree', 35); spawnObject('rock', 12);
+
+        residentData.forEach((data) => {
+            let ox, oy;
+            do {
+                ox = 100 + Math.random() * (WORLD_WIDTH - 200); oy = 100 + Math.random() * (WORLD_HEIGHT - 200);
+            } while (ox > river.x - 30 && ox < river.x + river.width + 30);
+
+            npcs.push({
+                type: 'npc', ...data, x: ox, y: oy, speed: 0.5 + Math.random()*0.3, // さらにゆっくりに
+                vx: 0, vy: 0, dir: 'down', walkTimer: 0, state: 'idle', stateTimer: 200 + Math.random() * 200
+            });
+        });
+
+        updateUI();
+        showMessage("アニメチックな世界へようこそ！\nのんびりスローライフを楽しもう。", 6000);
+    }
+
+    // --- ロジック ---
+    function update() {
+        frameCount++;
+        if (currentScene === 'outside') updateOutside();
+        else updateIndoor();
+        
+        for(let i=particles.length-1; i>=0; i--) {
+            let p = particles[i]; p.x += p.vx; p.y += p.vy; p.life -= 0.05;
+            if(p.life <= 0) particles.splice(i, 1);
+        }
+        for(let i=chatBubbles.length-1; i>=0; i--) {
+            chatBubbles[i].life--; if(chatBubbles[i].life <= 0) chatBubbles.splice(i, 1);
+        }
+    }
+
+    function movePlayer(boundW, boundH, checkCollisionsFn) {
+        let dx = 0, dy = 0;
+        if (keys.w) { dy -= player.speed; player.dir = 'up'; }
+        if (keys.s) { dy += player.speed; player.dir = 'down'; }
+        if (keys.a) { dx -= player.speed; player.dir = 'left'; }
+        if (keys.d) { dx += player.speed; player.dir = 'right'; }
+
+        // 歩行アニメーションの速度を落とす
+        if (dx !== 0 || dy !== 0) player.walkTimer += 0.08;
+        else player.walkTimer = 0;
+
+        let nextX = player.x + dx; let nextY = player.y + dy;
+
+        nextX = Math.max(40, Math.min(boundW - 40, nextX));
+        nextY = Math.max(40, Math.min(boundH - 40, nextY));
+
+        if (!checkCollisionsFn(nextX, player.y)) player.x = nextX;
+        if (!checkCollisionsFn(player.x, nextY)) player.y = nextY;
+    }
+
+    function updateOutside() {
+        movePlayer(WORLD_WIDTH, WORLD_HEIGHT, checkOutsideCollisions);
+        updateNPCs();
+        objects.forEach(obj => { if(obj.shakeTimer > 0) obj.shakeTimer--; });
+        updateItems();
+    }
+
+    function updateIndoor() {
+        movePlayer(width, height, (nx, ny) => {
+            let roomW = 800, roomH = 500;
+            let rx = width/2 - roomW/2, ry = height/2 - roomH/2;
+            if(nx < rx + 40 || nx > rx + roomW - 40) return true;
+            if(ny < ry + 60 || ny > ry + roomH - 40) return true;
+            
+            // 家具の当たり判定
+            if(currentScene === 'house') {
+                if(nx < rx + 200 && ny < ry + 250) return true; // ベッド
+                if(Math.hypot(nx - width/2, ny - height/2) < 80) return true; // テーブル
+                if(nx > rx + roomW - 120 && ny < ry + 150) return true; // 本棚
+            } else if(currentScene === 'shop') {
+                if(ny < height/2 + 20 && ny > height/2 - 60 && nx > width/2 - 200 && nx < width/2 + 200) return true; // カウンター
+            }
+            return false;
+        });
+    }
+
+    function updateItems() {
+        for (let item of groundItems) {
+            if (item.progress < 1) {
+                item.progress = Math.min(1, item.progress + 0.08);
+                item.x = item.startX + (item.targetX - item.startX) * item.progress;
+                let baseY = item.startY + (item.targetY - item.startY) * item.progress;
+                let arc = Math.sin(item.progress * Math.PI) * 50; 
+                item.y = baseY - arc;
+            } else item.hoverTimer += 0.04;
+        }
+    }
+
+    function updateNPCs() {
+        npcs.forEach(npc => {
+            npc.stateTimer--;
+            if (npc.stateTimer <= 0) {
+                let r = Math.random();
+                if (r < 0.7) { 
+                    npc.state = 'idle'; npc.stateTimer = 200 + Math.random() * 300; npc.vx = 0; npc.vy = 0;
+                } else {
+                    npc.state = 'walk'; npc.stateTimer = 80 + Math.random() * 150;
+                    let angle = Math.random() * Math.PI * 2;
+                    npc.vx = Math.cos(angle) * npc.speed; npc.vy = Math.sin(angle) * npc.speed;
+                }
+            }
+
+            if (npc.state === 'walk') {
+                let nx = npc.x + npc.vx; let ny = npc.y + npc.vy;
+                nx = Math.max(40, Math.min(WORLD_WIDTH - 40, nx)); ny = Math.max(40, Math.min(WORLD_HEIGHT - 40, ny));
+                if (!checkOutsideCollisions(nx, npc.y)) npc.x = nx;
+                if (!checkOutsideCollisions(npc.x, ny)) npc.y = ny;
+
+                if (Math.abs(npc.vx) > Math.abs(npc.vy)) npc.dir = npc.vx > 0 ? 'right' : 'left';
+                else npc.dir = npc.vy > 0 ? 'down' : 'up';
+                npc.walkTimer += 0.06; 
+            } else npc.walkTimer = 0;
+        });
+    }
+
+    function checkOutsideCollisions(testX, testY) {
+        const pRect = { left: testX - 15, right: testX + 15, top: testY - 15, bottom: testY + 10 };
+        
+        if (testX > river.x && testX < river.x + river.width) {
+            let onBridge = false;
+            for(let b of river.bridges) { if(testY > b.y && testY < b.y + b.height) { onBridge = true; break; } }
+            if(!onBridge) return true;
+        }
+
+        for (let obj of objects) {
+            let oRect = { left: 0, right: 0, top: 0, bottom: 0 };
+            if (obj.type === 'tree') oRect = { left: obj.x - 20, right: obj.x + 20, top: obj.y - 20, bottom: obj.y + 15 };
+            else if (obj.type === 'rock') oRect = { left: obj.x - 30, right: obj.x + 30, top: obj.y - 20, bottom: obj.y + 15 };
+            else if (obj.type === 'house') oRect = { left: obj.x - 80, right: obj.x + 80, top: obj.y - 30, bottom: obj.y + 30 };
+            else if (obj.type === 'shop') oRect = { left: obj.x - 90, right: obj.x + 90, top: obj.y - 30, bottom: obj.y + 35 };
+            
+            if (pRect.left < oRect.right && pRect.right > oRect.left && pRect.top < oRect.bottom && pRect.bottom > oRect.top) return true;
+        }
+        return false;
+    }
+
+    function handleAction() {
+        let targetX = player.x, targetY = player.y - 10, reach = 60;
+        if (player.dir === 'up') targetY -= reach; if (player.dir === 'down') targetY += reach;
+        if (player.dir === 'left') targetX -= reach; if (player.dir === 'right') targetX += reach;
+
+        if (currentScene === 'outside') {
+            for (let i = 0; i < groundItems.length; i++) {
+                let item = groundItems[i];
+                if(item.progress < 1) continue; 
+                if (Math.hypot(player.x - item.x, player.y - item.y) < 60) {
+                    pickUpItem(item); groundItems.splice(i, 1); return;
+                }
+            }
+
+            for (let npc of npcs) {
+                if (Math.hypot(targetX - npc.x, targetY - npc.y) < 70) {
+                    let dx = player.x - npc.x; let dy = player.y - npc.y;
+                    if(Math.abs(dx) > Math.abs(dy)) npc.dir = dx > 0 ? 'right' : 'left';
+                    else npc.dir = dy > 0 ? 'down' : 'up';
+                    npc.state = 'idle'; npc.stateTimer = 200;
+                    chatBubbles.push({ x: npc.x, y: npc.y - 95, life: 120, text: `💬 ${npc.name}「やあ！」` });
+                    return;
+                }
+            }
+
+            let closestObj = null, minDist = Infinity;
+            for (let obj of objects) {
+                let dist = Math.hypot(targetX - obj.x, targetY - obj.y);
+                if (dist < 80 && dist < minDist) { minDist = dist; closestObj = obj; }
+            }
+            if (closestObj) interactWithObject(closestObj);
+
+        } else {
+            let rx = width/2, ry = height/2 + 250; 
+            if (player.y > ry - 50 && player.y < ry + 50 && player.x > rx - 80 && player.x < rx + 80) {
+                currentScene = 'outside';
+                player.x = returnPos.x; player.y = returnPos.y + 40; player.dir = 'down';
+            } else if (currentScene === 'shop' && targetY < height/2) {
+                chatBubbles.push({ x: width/2, y: height/2 - 100, life: 120, text: `💬 店主「いらっしゃい！」` });
+            }
+        }
+    }
+
+    function interactWithObject(obj) {
+        if (obj.type === 'house' || obj.type === 'shop') {
+            if(player.y > obj.y && player.dir === 'up' && Math.abs(player.x - obj.x) < 40) {
+                returnPos = { x: player.x, y: player.y };
+                currentScene = obj.type;
+                player.x = width/2; player.y = height/2 + 200; player.dir = 'up';
+            }
+            return;
+        }
+
+        if (obj.resources > 0 || obj.hasFruit) {
+            obj.shakeTimer = 15;
+            let pColor = obj.type === 'tree' ? '#40C057' : '#ADB5BD';
+            for(let i=0; i<6; i++) {
+                particles.push({ x: obj.x + (Math.random()-0.5)*70, y: obj.y - 60 + (Math.random()-0.5)*70, vx: (Math.random()-0.5)*5, vy: (Math.random()-0.5)*5-3, life: 1, color: pColor, size: 5 });
+            }
+
+            let spawnType = null;
+            if (obj.hasFruit) { spawnType = 'apple'; obj.hasFruit = false; }
+            else if (obj.resources > 0) {
+                obj.resources--;
+                if (obj.type === 'tree') spawnType = Math.random() < 0.6 ? 'wood' : null;
+                else if (obj.type === 'rock') spawnType = Math.random() < 0.5 ? 'bell' : 'stone';
+            }
+
+            if (spawnType) {
+                let angle = Math.random() * Math.PI * 2, dist = 55 + Math.random() * 40;
+                groundItems.push({
+                    type: spawnType, startX: obj.x, startY: obj.y,
+                    targetX: obj.x + Math.cos(angle) * dist, targetY: obj.y + Math.sin(angle) * dist + 15,
+                    x: obj.x, y: obj.y, progress: 0, hoverTimer: Math.random() * 10
+                });
+            }
+        } else showMessage("もう何も出ないようだ…");
+    }
+
+    function pickUpItem(item) {
+        if (item.type === 'bell') { bells += itemTypes.bell.price; showMessage(`ベル袋を拾った！\n+${itemTypes.bell.price} ベル`); }
+        else {
+            if (!inventory[item.type]) inventory[item.type] = 0;
+            inventory[item.type]++; showMessage(`${itemTypes[item.type].name} を手に入れた！`);
+        }
+        updateUI();
+    }
+
+    function sellItem(type) {
+        if (inventory[type] > 0) {
+            inventory[type]--; bells += itemTypes[type].price;
+            showMessage(`${itemTypes[type].name} を売って\n${itemTypes[type].price} ベル手に入れた！`);
+            updateUI();
+        }
+    }
+
+    let msgTimeout;
+    function showMessage(text, duration = 3000) {
+        const msgBox = document.getElementById('message-box');
+        msgBox.innerHTML = text.replace(/\n/g, '<br>'); msgBox.style.opacity = 1;
+        clearTimeout(msgTimeout); msgTimeout = setTimeout(() => { msgBox.style.opacity = 0; }, duration);
+    }
+
+    function updateUI() {
+        document.getElementById('wallet-text').innerText = bells;
+        const invPanel = document.getElementById('inventory-slots'); invPanel.innerHTML = '';
+        let hasItems = false;
+        for (let type in inventory) {
+            if (inventory[type] > 0) {
+                hasItems = true;
+                let slot = document.createElement('div'); slot.className = 'slot'; slot.onclick = () => sellItem(type);
+                
+                let iconCnv = document.createElement('canvas'); iconCnv.width = 36; iconCnv.height = 36; iconCnv.className = 'slot-img';
+                let ictx = iconCnv.getContext('2d'); ictx.translate(18, 22); drawItemShape(ictx, type); slot.appendChild(iconCnv);
+                
+                let count = document.createElement('div'); count.className = 'count'; count.innerText = inventory[type];
+                slot.appendChild(count); invPanel.appendChild(slot);
+            }
+        }
+        if(!hasItems) invPanel.innerHTML = '<div class="empty-text">からっぽ</div>';
+    }
+
+    function drawUIcons() {
+        let ictx = document.getElementById('icon-bell').getContext('2d');
+        ictx.clearRect(0,0,28,28); ictx.translate(14, 18); ictx.scale(1, 1); drawItemShape(ictx, 'bell');
+    }
+
+    // --- 描画系 ---
+    function fillRoundRect(ctx, x, y, w, h, r) {
+        ctx.beginPath(); ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.arcTo(x + w, y, x + w, y + r, r);
+        ctx.lineTo(x + w, y + h - r); ctx.arcTo(x + w, y + h, x + w - r, y + h, r); ctx.lineTo(x + r, y + h);
+        ctx.arcTo(x, y + h, x, y + h - r, r); ctx.lineTo(x, y + r); ctx.arcTo(x, y, x + r, y, r); ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
+
+    function drawShadow(ctx, x, y, w, h) {
+        ctx.fillStyle = 'rgba(0,0,0,0.15)'; ctx.beginPath(); ctx.ellipse(x, y, w/2, h/2, 0, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // アニメチックなアイテム描画
+    function drawItemShape(ctx, type) {
+        ctx.lineWidth = 2.5; ctx.strokeStyle = OUTLINE_COLOR;
+        if (type === 'apple') {
+            ctx.fillStyle = '#FF4B4B'; ctx.beginPath(); ctx.arc(0, -10, 10, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+            ctx.fillStyle = '#FFF'; ctx.beginPath(); ctx.arc(-3, -13, 3, 0, Math.PI*2); ctx.fill(); // ハイライト
+            ctx.fillStyle = '#8B4513'; ctx.fillRect(-1.5, -22, 3, 5);
+        } else if (type === 'wood') {
+            ctx.fillStyle = '#D4A373'; fillRoundRect(ctx, -14, -10, 28, 12, 4);
+            ctx.strokeStyle = '#A98467'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(-8, -5); ctx.lineTo(8, -5); ctx.stroke();
+        } else if (type === 'stone') {
+            ctx.fillStyle = '#CED4DA'; ctx.lineWidth = 2.5; ctx.strokeStyle = OUTLINE_COLOR;
+            ctx.beginPath(); ctx.ellipse(0, -8, 12, 8, 0, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+            ctx.fillStyle = '#FFF'; ctx.beginPath(); ctx.ellipse(-4, -10, 4, 2, -0.5, 0, Math.PI*2); ctx.fill();
+        } else if (type === 'bell') {
+            ctx.fillStyle = '#FFD166'; ctx.lineWidth = 2.5; ctx.strokeStyle = OUTLINE_COLOR;
+            ctx.beginPath(); ctx.arc(0, -8, 10, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+            ctx.fillStyle = '#E76F51'; ctx.beginPath(); ctx.moveTo(-5, -18); ctx.lineTo(5, -18); ctx.lineTo(0, -13); ctx.fill(); ctx.stroke();
+            ctx.fillStyle = '#FFF'; ctx.beginPath(); ctx.arc(-3, -8, 2, 0, Math.PI*2); ctx.fill();
+        }
+    }
+
+    // --- キャラクター描画（スケールアップ＆精密化） ---
+    function drawCharacter(ctx, x, y, dir, walkTimer, opts) {
+        const isPlayer = opts.isPlayer; const species = opts.species; const skin = opts.skin; const earSkin = opts.earSkin || skin;
+        const clothes = opts.clothes; const eye = opts.eye; const mouth = opts.mouth;
+
+        drawShadow(ctx, x, y, 36, 15); // 影を大きく
+
+        let bob = walkTimer > 0 ? Math.sin(walkTimer * Math.PI * 2) * 3 : 0;
+        ctx.save(); ctx.translate(x, y + bob);
+        if (dir === 'left') ctx.scale(-1, 1);
+
+        // 全体スケールを大きくする
+        ctx.scale(1.4, 1.4);
+
+        const headY = -28, bodyY = -12;
+        ctx.lineWidth = 1.8; ctx.strokeStyle = OUTLINE_COLOR;
+
+        if (dir === 'up') drawEars(ctx, species, earSkin, headY);
+
+        let phase = walkTimer * Math.PI * 2;
+        let leftLegSwing = walkTimer > 0 ? Math.sin(phase) * 6 : 0;
+        let rightLegSwing = walkTimer > 0 ? Math.sin(phase + Math.PI) * 6 : 0;
+        let leftArmSwing = walkTimer > 0 ? Math.sin(phase + Math.PI) * 5 : 0;
+        let rightArmSwing = walkTimer > 0 ? Math.sin(phase) * 5 : 0;
+
+        // 足
+        ctx.fillStyle = skin;
+        if(dir === 'right' || dir === 'left') {
+            ctx.beginPath(); ctx.arc(rightLegSwing, 0, 4.5, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+        } else {
+            ctx.beginPath(); ctx.arc(-6 + leftLegSwing/2, 0, 4.5, 0, Math.PI*2); ctx.fill(); ctx.stroke(); 
+            ctx.beginPath(); ctx.arc(6 + rightLegSwing/2, 0, 4.5, 0, Math.PI*2); ctx.fill(); ctx.stroke(); 
+        }
+
+        // 奥の手
+        if(dir === 'right' || dir === 'left') {
+            ctx.beginPath(); ctx.arc(rightArmSwing, bodyY + 8, 4, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+        }
+
+        // 体（服）
+        ctx.fillStyle = clothes.top;
+        fillRoundRect(ctx, -12, bodyY, 24, 16, 6);
+        
+        // 服の柄
+        ctx.save();
+        ctx.clip(); // 枠内におさめる
+        if (clothes.pattern === 'stripe') {
+            ctx.fillStyle = 'rgba(255,255,255,0.4)';
+            ctx.fillRect(-8, bodyY, 4, 16); ctx.fillRect(4, bodyY, 4, 16);
+        } else if (clothes.pattern === 'border') {
+            ctx.fillStyle = 'rgba(255,255,255,0.4)';
+            ctx.fillRect(-12, bodyY + 4, 24, 3); ctx.fillRect(-12, bodyY + 10, 24, 3);
+        } else if (clothes.pattern === 'check') {
+            ctx.fillStyle = 'rgba(255,255,255,0.3)';
+            ctx.fillRect(-12, bodyY + 4, 24, 4); ctx.fillRect(-12, bodyY + 12, 24, 4);
+            ctx.fillRect(-6, bodyY, 4, 16); ctx.fillRect(6, bodyY, 4, 16);
+        }
+        ctx.restore();
+        // 枠線を描き直す
+        ctx.stroke();
+
+        // 頭
+        ctx.fillStyle = skin;
+        ctx.beginPath(); ctx.arc(0, headY, 16, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+
+        // アニメ風ハイライト（頭の左上）
+        ctx.fillStyle = 'rgba(255,255,255,0.3)';
+        ctx.beginPath(); ctx.ellipse(-6, headY - 8, 6, 3, -0.5, 0, Math.PI*2); ctx.fill();
+
+        // 髪の毛 (プレイヤー)
+        if (isPlayer) {
+            ctx.fillStyle = '#6B4226'; 
+            ctx.beginPath(); ctx.arc(0, headY, 16.5, Math.PI, 0); 
+            if(dir === 'down') { ctx.lineTo(8, headY-4); ctx.lineTo(0, headY); ctx.lineTo(-8, headY-4); }
+            ctx.fill(); ctx.stroke();
+            // 髪のツヤ
+            ctx.fillStyle = 'rgba(255,255,255,0.3)';
+            ctx.beginPath(); ctx.ellipse(-6, headY - 10, 5, 2, -0.5, 0, Math.PI*2); ctx.fill();
+        }
+
+        // 顔パーツ
+        if (dir !== 'up') {
+            // ほっぺ
+            ctx.fillStyle = 'rgba(255, 105, 180, 0.5)';
+            if (dir === 'right' || dir === 'left') {
+                ctx.beginPath(); ctx.ellipse(9, headY + 3, 3, 2, 0, 0, Math.PI*2); ctx.fill();
+            } else {
+                ctx.beginPath(); ctx.ellipse(-10, headY + 3, 3, 2, 0, 0, Math.PI*2); ctx.fill();
+                ctx.beginPath(); ctx.ellipse(10, headY + 3, 3, 2, 0, 0, Math.PI*2); ctx.fill();
+            }
+
+            ctx.fillStyle = OUTLINE_COLOR;
+            let ex = (dir === 'right' || dir === 'left') ? 9 : 6;
+            let ey = headY - 1;
+            
+            const drawEye = (x) => {
+                ctx.beginPath();
+                if(eye === 'tsuri') { ctx.moveTo(x-3, ey+2); ctx.lineTo(x+3, ey-3); ctx.lineTo(x, ey+3); ctx.fill(); }
+                else if(eye === 'tare') { ctx.moveTo(x-3, ey-2); ctx.lineTo(x+3, ey+3); ctx.lineTo(x, ey+3); ctx.fill(); }
+                else if(eye === 'sleepy') { ctx.moveTo(x-3, ey); ctx.lineTo(x+3, ey); ctx.lineWidth=2; ctx.stroke(); }
+                else { // anime eye
+                    ctx.ellipse(x, ey, 2.5, 4, 0, 0, Math.PI*2); ctx.fill();
+                    // 白いハイライト
+                    ctx.fillStyle = '#FFF';
+                    ctx.beginPath(); ctx.arc(x - 0.5, ey - 1.5, 1, 0, Math.PI*2); ctx.fill();
+                    ctx.fillStyle = OUTLINE_COLOR; // 戻す
+                }
+            };
+            if(dir === 'right' || dir === 'left') drawEye(ex);
+            else { drawEye(-ex); drawEye(ex); }
+
+            ctx.beginPath(); ctx.strokeStyle = OUTLINE_COLOR; ctx.lineWidth = 1.8;
+            let mx = (dir === 'right' || dir === 'left') ? 10 : 0;
+            let my = headY + 6;
+            if (mouth === 'line') { ctx.moveTo(mx-2, my); ctx.lineTo(mx+2, my); ctx.stroke(); }
+            else if (mouth === 'open') { ctx.fillStyle='#FF758F'; ctx.arc(mx, my, 2.5, 0, Math.PI*2); ctx.fill(); ctx.stroke(); }
+            else if (mouth === 'cat') { ctx.moveTo(mx-3, my-1); ctx.lineTo(mx, my+1); ctx.lineTo(mx+3, my-1); ctx.stroke(); }
+            else { ctx.arc(mx, my-2, 3, 0, Math.PI); ctx.stroke(); }
+        }
+
+        if (dir !== 'up') drawEars(ctx, species, earSkin, headY);
+
+        ctx.fillStyle = skin; ctx.lineWidth = 1.8; ctx.strokeStyle = OUTLINE_COLOR;
+        if(dir === 'right' || dir === 'left') {
+            ctx.beginPath(); ctx.arc(leftLegSwing, 0, 4.5, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+            ctx.beginPath(); ctx.arc(leftArmSwing, bodyY + 8, 4, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+        } else {
+            ctx.beginPath(); ctx.arc(-13 + leftArmSwing/2, bodyY + 8, 4, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+            ctx.beginPath(); ctx.arc(13 + rightArmSwing/2, bodyY + 8, 4, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+        }
+
+        ctx.restore();
+    }
+
+    function drawEars(ctx, species, color, headY) {
+        ctx.fillStyle = color; ctx.strokeStyle = OUTLINE_COLOR; ctx.lineWidth = 1.8;
+        if (species === 'rabbit') {
+            ctx.beginPath(); ctx.ellipse(-6, headY - 20, 3.5, 14, -0.2, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+            ctx.beginPath(); ctx.ellipse(6, headY - 20, 3.5, 14, 0.2, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+        } else if (species === 'bear') {
+            ctx.beginPath(); ctx.arc(-11, headY - 12, 6.5, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+            ctx.beginPath(); ctx.arc(11, headY - 12, 6.5, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+        } else if (species === 'cat') {
+            ctx.beginPath(); ctx.moveTo(-15, headY - 5); ctx.lineTo(-10, headY - 18); ctx.lineTo(-5, headY - 10); ctx.closePath(); ctx.fill(); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(15, headY - 5); ctx.lineTo(10, headY - 18); ctx.lineTo(5, headY - 10); ctx.closePath(); ctx.fill(); ctx.stroke();
+        } else if (species === 'dog') {
+            ctx.beginPath(); ctx.ellipse(-14, headY - 2, 4.5, 9, -0.5, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+            ctx.beginPath(); ctx.ellipse(14, headY - 2, 4.5, 9, 0.5, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+        }
+    }
+
+    // --- 立体的な景観オブジェクト ---
+    function drawTree(ctx, x, y, shake, hasFruit) {
+        drawShadow(ctx, x, y, 50, 20);
+        let ox = shake > 0 ? Math.sin(shake * 2) * 4 : 0;
+        
+        ctx.lineWidth = 2.5; ctx.strokeStyle = OUTLINE_COLOR;
+        
+        // 幹と影
+        ctx.fillStyle = '#9C6644'; ctx.fillRect(x - 12 + ox, y - 50, 24, 50); ctx.strokeRect(x - 12 + ox, y - 50, 24, 50);
+        ctx.fillStyle = 'rgba(0,0,0,0.1)'; ctx.fillRect(x + ox, y - 50, 12, 50);
+
+        // 葉っぱ（レイヤー状にして立体感を）
+        const drawFoliage = (fx, fy, r, color) => {
+            ctx.fillStyle = color; ctx.beginPath(); ctx.arc(fx, fy, r, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+            // ハイライト
+            ctx.fillStyle = 'rgba(255,255,255,0.2)'; ctx.beginPath(); ctx.arc(fx - r*0.3, fy - r*0.3, r*0.4, 0, Math.PI*2); ctx.fill();
+        };
+
+        drawFoliage(x + ox, y - 90, 40, '#2B9348'); // 奥
+        drawFoliage(x - 20 + ox, y - 70, 35, '#55A630'); // 左
+        drawFoliage(x + 20 + ox, y - 70, 35, '#55A630'); // 右
+        drawFoliage(x + ox, y - 100, 35, '#80B918'); // 上手前
+
+        if (hasFruit) {
+            const drawApple = (ax, ay) => {
+                ctx.fillStyle = '#E63946'; ctx.beginPath(); ctx.arc(ax, ay, 8, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+                ctx.fillStyle = '#FFF'; ctx.beginPath(); ctx.arc(ax-2, ay-3, 2.5, 0, Math.PI*2); ctx.fill();
+                ctx.fillStyle = '#7F4F24'; ctx.fillRect(ax-1.5, ay-11, 3, 4);
+            };
+            drawApple(x - 20 + ox, y - 65); drawApple(x + 20 + ox, y - 75); drawApple(x + ox, y - 100);
+        }
+    }
+
+    function drawHouse(ctx, x, y, theme) {
+        drawShadow(ctx, x, y, 160, 40);
+        ctx.lineWidth = 2.5; ctx.strokeStyle = OUTLINE_COLOR;
+        
+        let t = theme || houseThemes[0];
+
+        // 側面（左）
+        ctx.fillStyle = t.wall; ctx.fillRect(x - 70, y - 80, 20, 80); ctx.strokeRect(x - 70, y - 80, 20, 80);
+        ctx.fillStyle = 'rgba(0,0,0,0.15)'; ctx.fillRect(x - 70, y - 80, 20, 80); // 側面の影
+
+        // 正面壁
+        ctx.fillStyle = t.wall; ctx.fillRect(x - 50, y - 80, 100, 80); ctx.strokeRect(x - 50, y - 80, 100, 80);
+        
+        // ドア
+        ctx.fillStyle = t.door; fillRoundRect(ctx, x - 18, y - 45, 36, 45, 5);
+        ctx.fillStyle = '#FFD166'; ctx.beginPath(); ctx.arc(x + 10, y - 20, 4, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+
+        // 窓
+        ctx.fillStyle = '#E0FBFC'; ctx.fillRect(x - 40, y - 60, 18, 18); ctx.strokeRect(x - 40, y - 60, 18, 18);
+        ctx.fillRect(x + 22, y - 60, 18, 18); ctx.strokeRect(x + 22, y - 60, 18, 18);
+        ctx.fillStyle = 'rgba(255,255,255,0.4)'; ctx.beginPath(); ctx.moveTo(x-38, y-58); ctx.lineTo(x-24, y-44); ctx.stroke(); // ガラス反射
+
+        // 屋根（正面）
+        ctx.fillStyle = t.roof; 
+        ctx.beginPath(); ctx.moveTo(x - 60, y - 80); ctx.lineTo(x, y - 140); ctx.lineTo(x + 60, y - 80); ctx.closePath(); ctx.fill(); ctx.stroke();
+        // 屋根のハイライト
+        ctx.fillStyle = 'rgba(255,255,255,0.2)';
+        ctx.beginPath(); ctx.moveTo(x - 40, y - 80); ctx.lineTo(x, y - 120); ctx.lineTo(x + 40, y - 80); ctx.closePath(); ctx.fill();
+
+        // 屋根（側面影）
+        ctx.fillStyle = t.roof; 
+        ctx.beginPath(); ctx.moveTo(x - 80, y - 80); ctx.lineTo(x - 60, y - 80); ctx.lineTo(x, y - 140); ctx.lineTo(x - 20, y - 140); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = 'rgba(0,0,0,0.2)';
+        ctx.beginPath(); ctx.moveTo(x - 80, y - 80); ctx.lineTo(x - 60, y - 80); ctx.lineTo(x, y - 140); ctx.lineTo(x - 20, y - 140); ctx.closePath(); ctx.fill();
+    }
+
+    function drawShop(ctx, x, y) {
+        drawShadow(ctx, x, y, 200, 50);
+        ctx.lineWidth = 2.5; ctx.strokeStyle = OUTLINE_COLOR;
+        
+        ctx.fillStyle = '#FFE8D6'; ctx.fillRect(x - 90, y - 70, 180, 70); ctx.strokeRect(x - 90, y - 70, 180, 70);
+        
+        let stripW = 180 / 9;
+        for(let i=0; i<9; i++) {
+            ctx.fillStyle = i % 2 === 0 ? '#EF476F' : '#FFF';
+            ctx.beginPath(); ctx.moveTo(x - 90 + stripW*i, y - 70); ctx.lineTo(x - 90 + stripW*(i+1), y - 70);
+            ctx.lineTo(x - 90 + stripW*(i+1) + 6, y - 35); ctx.lineTo(x - 90 + stripW*i - 6, y - 35); ctx.closePath(); ctx.fill(); ctx.stroke();
+        }
+
+        ctx.fillStyle = '#6D6875'; fillRoundRect(ctx, x - 25, y - 35, 50, 35, 4); // ドア
+        
+        // 看板
+        ctx.fillStyle = '#FFD166'; ctx.fillRect(x - 110, y - 45, 40, 45); ctx.strokeRect(x - 110, y - 45, 40, 45);
+        ctx.fillStyle = OUTLINE_COLOR; ctx.font = 'bold 12px Arial'; ctx.fillText('STORE', x - 90, y - 25);
+    }
+
+    // --- 屋内家具の立体的な描画 ---
+    function drawIndoor() {
+        ctx.fillStyle = '#343A40'; ctx.fillRect(0, 0, width, height); // 背景黒
+
+        let roomW = 800, roomH = 500;
+        let rx = width/2 - roomW/2, ry = height/2 - roomH/2;
+        
+        ctx.lineWidth = 3; ctx.strokeStyle = OUTLINE_COLOR;
+
+        // 床
+        ctx.fillStyle = currentScene === 'shop' ? '#F4A261' : '#FDF0D5';
+        ctx.fillRect(rx, ry, roomW, roomH); ctx.strokeRect(rx, ry, roomW, roomH);
+        
+        // ラグマット（家の場合）
+        if(currentScene === 'house') {
+            ctx.fillStyle = '#8ECAE6'; ctx.beginPath(); ctx.ellipse(width/2, height/2 + 50, 150, 70, 0, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+        }
+
+        // 奥の壁
+        ctx.fillStyle = currentScene === 'shop' ? '#E9C46A' : '#FFB5A7';
+        ctx.fillRect(rx, ry - 80, roomW, 80); ctx.strokeRect(rx, ry - 80, roomW, 80);
+
+        // 壁の装飾
+        ctx.fillStyle = '#FFF'; ctx.fillRect(rx + 200, ry - 60, 40, 40); ctx.strokeRect(rx + 200, ry - 60, 40, 40); // 窓やポスター
+        if(currentScene === 'house') {
+            ctx.beginPath(); ctx.arc(width/2, ry - 40, 15, 0, Math.PI*2); ctx.fill(); ctx.stroke(); // 時計
+        }
+
+        // 出口マット
+        ctx.fillStyle = '#E76F51'; ctx.fillRect(width/2 - 60, height/2 + 220, 120, 30); ctx.strokeRect(width/2 - 60, height/2 + 220, 120, 30);
+
+        // 立体的な家具
+        if (currentScene === 'house') {
+            // ベッド (左上)
+            let bx = rx + 60, by = ry + 80;
+            ctx.fillStyle = '#A98467'; ctx.fillRect(bx, by, 100, 160); ctx.strokeRect(bx, by, 100, 160); // 木枠
+            ctx.fillStyle = '#457B9D'; fillRoundRect(ctx, bx + 5, by + 40, 90, 115, 8); // 布団
+            ctx.fillStyle = 'rgba(0,0,0,0.1)'; fillRoundRect(ctx, bx + 5, by + 40, 90, 115, 8); // 布団の影
+            ctx.fillStyle = '#FFF'; fillRoundRect(ctx, bx + 15, by + 10, 70, 35, 6); // 枕
+
+            // 丸テーブル (中央)
+            let tx = width/2, ty = height/2;
+            ctx.fillStyle = 'rgba(0,0,0,0.2)'; ctx.beginPath(); ctx.ellipse(tx, ty + 20, 70, 30, 0, 0, Math.PI*2); ctx.fill(); // 影
+            ctx.fillStyle = '#D4A373'; ctx.fillRect(tx - 10, ty, 20, 40); ctx.strokeRect(tx - 10, ty, 20, 40); // 脚
+            ctx.fillStyle = '#FAEDCD'; ctx.beginPath(); ctx.ellipse(tx, ty, 80, 40, 0, 0, Math.PI*2); ctx.fill(); ctx.stroke(); // 天板
+            // テーブルの上の花瓶
+            ctx.fillStyle = '#A8DADC'; fillRoundRect(ctx, tx - 10, ty - 15, 20, 20, 4);
+            ctx.fillStyle = '#E63946'; ctx.beginPath(); ctx.arc(tx, ty - 25, 8, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+
+            // 本棚 (右上)
+            let sx = rx + roomW - 140, sy = ry + 20;
+            ctx.fillStyle = '#8B4513'; ctx.fillRect(sx, sy, 100, 130); ctx.strokeRect(sx, sy, 100, 130);
+            ctx.fillStyle = '#5C4033'; ctx.fillRect(sx + 10, sy + 10, 80, 110);
+            // 本
+            ctx.fillStyle = '#E63946'; ctx.fillRect(sx + 15, sy + 15, 10, 30);
+            ctx.fillStyle = '#457B9D'; ctx.fillRect(sx + 30, sy + 15, 15, 30);
+            ctx.fillStyle = '#F4A261'; ctx.fillRect(sx + 50, sy + 55, 12, 30);
+
+        } else if (currentScene === 'shop') {
+            // カウンター
+            let cx = width/2 - 200, cy = ry + 180;
+            ctx.fillStyle = '#E76F51'; ctx.fillRect(cx, cy, 400, 60); ctx.strokeRect(cx, cy, 400, 60); // カウンター前面
+            ctx.fillStyle = '#F4A261'; ctx.fillRect(cx, cy - 20, 400, 20); ctx.strokeRect(cx, cy - 20, 400, 20); // 天板
+            
+            // 店主
+            drawCharacter(ctx, width/2, ry + 130, 'down', 0, { isPlayer: false, species: 'bear', skin: '#6B4226', clothes: { top: '#2A9D8F', pattern: 'solid'}, eye: 'anime', mouth: 'smile' });
+            
+            // 商品
+            ctx.fillStyle = '#FF4B4B'; ctx.beginPath(); ctx.arc(width/2 - 120, cy - 10, 12, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+            ctx.fillStyle = '#CED4DA'; ctx.beginPath(); ctx.ellipse(width/2 + 120, cy - 10, 16, 10, 0, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+            
+            // 観葉植物 (隅)
+            ctx.fillStyle = '#D4A373'; fillRoundRect(ctx, rx + 40, ry + 40, 40, 40, 5); // 鉢
+            ctx.fillStyle = '#55A630'; ctx.beginPath(); ctx.arc(rx + 60, ry + 20, 25, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+        }
+    }
+
+
+    function draw() {
+        if (currentScene === 'outside') {
+            camera.x = Math.max(0, Math.min(player.x - width / 2, WORLD_WIDTH - width));
+            camera.y = Math.max(0, Math.min(player.y - height / 2, WORLD_HEIGHT - height));
+
+            ctx.fillStyle = '#A8E6CF'; ctx.fillRect(0, 0, width, height);
+            ctx.save(); ctx.translate(-camera.x, -camera.y);
+
+            ctx.fillStyle = '#B2F2BB';
+            for(let spot of grassSpots) {
+                if(spot.x > camera.x - 30 && spot.x < camera.x + width + 30 && spot.y > camera.y - 30 && spot.y < camera.y + height + 30) {
+                    ctx.fillStyle = spot.color; ctx.beginPath(); ctx.arc(spot.x, spot.y, spot.size, 0, Math.PI*2); ctx.fill();
+                }
+            }
+
+            // 川
+            ctx.fillStyle = '#457B9D'; ctx.fillRect(river.x, 0, river.width, WORLD_HEIGHT);
+            // 波アニメ
+            ctx.strokeStyle = 'rgba(255,255,255,0.4)'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+            for(let i=0; i<40; i++) {
+                let wy = ((i * 120 + frameCount * 0.4) % WORLD_HEIGHT);
+                let wx = river.x + 30 + (i * 91 % (river.width - 60));
+                ctx.beginPath(); ctx.moveTo(wx, wy); ctx.quadraticCurveTo(wx + 20, wy - 10, wx + 40, wy); ctx.stroke();
+            }
+
+            for(let b of river.bridges) {
+                drawShadow(ctx, river.x + river.width/2, b.y + b.height + 15, river.width + 40, 50);
+                ctx.fillStyle = '#E9C46A'; ctx.fillRect(river.x - 20, b.y, river.width + 40, b.height); ctx.strokeRect(river.x - 20, b.y, river.width + 40, b.height);
+                ctx.fillStyle = '#F4A261'; ctx.fillRect(river.x - 20, b.y - 15, river.width + 40, 20); ctx.fillRect(river.x - 20, b.y + b.height - 5, river.width + 40, 20);
+            }
+
+            // Zソート描画
+            let renderList = [...objects, player, ...npcs, ...groundItems];
+            renderList.sort((a, b) => a.y - b.y);
+
+            for (let e of renderList) {
+                if (e.x < camera.x - 200 || e.x > camera.x + width + 200 || e.y < camera.y - 200 || e.y > camera.y + height + 200) continue; 
+                
+                if (e === player || e.type === 'npc') drawCharacter(ctx, e.x, e.y, e.dir, e.walkTimer, e);
+                else if (e.type === 'tree') drawTree(ctx, e.x, e.y, e.shakeTimer, e.hasFruit);
+                else if (e.type === 'rock') {
+                    drawShadow(ctx, e.x, e.y, 60, 25); ctx.lineWidth=2.5; ctx.strokeStyle=OUTLINE_COLOR;
+                    ctx.fillStyle='#ADB5BD'; ctx.beginPath(); ctx.ellipse(e.x, e.y-10, 35, 22, 0, 0, Math.PI*2); ctx.fill(); ctx.stroke();
+                    ctx.fillStyle='#FFF'; ctx.beginPath(); ctx.ellipse(e.x-10, e.y-15, 10, 5, -0.5, 0, Math.PI*2); ctx.fill(); // ハイライト
+                }
+                else if (e.type === 'house') drawHouse(ctx, e.x, e.y, e.theme);
+                else if (e.type === 'shop') drawShop(ctx, e.x, e.y);
+                else if (itemTypes[e.type]) {
+                    drawShadow(ctx, e.x, e.y, 25, 12);
+                    let yOffset = e.progress >= 1 ? Math.sin(e.hoverTimer) * 5 : 0;
+                    ctx.save(); ctx.translate(e.x, e.y - 12 + yOffset); ctx.scale(1.8, 1.8);
+                    drawItemShape(ctx, e.type); ctx.restore();
+                }
+            }
+
+            // パーティクル
+            for(let p of particles) { ctx.fillStyle = p.color; ctx.globalAlpha = Math.max(0, p.life); ctx.beginPath(); ctx.arc(p.x, p.y, p.size || 5, 0, Math.PI*2); ctx.fill(); ctx.globalAlpha = 1; }
+
+            // 吹き出し
+            for(let b of chatBubbles) {
+                ctx.font = 'bold 22px Arial'; ctx.fillStyle = 'white'; ctx.strokeStyle=OUTLINE_COLOR; ctx.lineWidth=2.5;
+                let w = ctx.measureText(b.text).width + 30;
+                fillRoundRect(ctx, b.x - w/2, b.y - 30, w, 45, 12);
+                ctx.fillStyle = OUTLINE_COLOR; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(b.text, b.x, b.y - 5);
+            }
+            ctx.restore();
+
+        } else {
+            drawIndoor();
+            
+            let renderList = [player];
+            renderList.sort((a,b)=>a.y-b.y);
+            renderList.forEach(e => drawCharacter(ctx, e.x, e.y, e.dir, e.walkTimer, e));
+            
+            for(let b of chatBubbles) {
+                ctx.font = 'bold 22px Arial'; ctx.fillStyle = 'white'; ctx.strokeStyle=OUTLINE_COLOR; ctx.lineWidth=2.5;
+                let w = ctx.measureText(b.text).width + 30;
+                fillRoundRect(ctx, b.x - w/2, b.y - 30, w, 45, 12);
+                ctx.fillStyle = OUTLINE_COLOR; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(b.text, b.x, b.y - 5);
+            }
+        }
+        
+        // 時間フィルター
+        const h = new Date().getHours();
+        if (h >= 17 && h < 19) { ctx.fillStyle = 'rgba(255, 100, 0, 0.15)'; ctx.fillRect(0, 0, width, height); }
+        else if (h >= 19 || h < 5) { ctx.fillStyle = 'rgba(10, 20, 60, 0.4)'; ctx.fillRect(0, 0, width, height); }
+    }
+
+    function loop() { update(); draw(); requestAnimationFrame(loop); }
+    window.onload = () => { init(); requestAnimationFrame(loop); };
+
+</script>
+</body>
+</html>
